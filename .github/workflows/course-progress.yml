@@ -1,0 +1,113 @@
+name: Advance Interactive Course
+
+on:
+  issues:
+    types: [closed]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  advance:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Open Next Course Issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const repoUrl = `https://github.com/${owner}/${repo}`;
+            const labels = context.payload.issue.labels.map((label) => label.name);
+            const issueDir = path.join(process.env.GITHUB_WORKSPACE, '.github', 'course-issues');
+
+            const steps = {
+              'course:step-1': {
+                title: 'BitByBit Academy Step 2: Verify commit signing',
+                file: 'step-2-signing-check.md',
+                labels: ['course', 'course:step-2']
+              },
+              'course:step-2': {
+                title: 'BitByBit Academy Step 3: Open your practice pull request',
+                file: 'step-2-practice-pr.md',
+                labels: ['course', 'course:step-3']
+              },
+              'course:step-3': {
+                title: 'BitByBit Academy Step 4: Complete your final evaluation',
+                file: 'step-3-final-evaluation.md',
+                labels: ['course', 'course:step-4']
+              },
+              'course:step-4': {
+                title: 'BitByBit Academy: Course complete',
+                file: 'step-4-complete.md',
+                labels: ['course', 'course:complete']
+              }
+            };
+
+            const currentStep = Object.keys(steps).find((name) => labels.includes(name));
+            if (!currentStep) {
+              core.notice('Closed issue is not part of the interactive course.');
+              return;
+            }
+
+            const sender = context.payload.sender.login;
+            if ((currentStep === 'course:step-3' || currentStep === 'course:step-4') && !sender.includes('github-actions')) {
+              await github.rest.issues.update({
+                owner,
+                repo,
+                issue_number: context.payload.issue.number,
+                state: 'open'
+              });
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: context.payload.issue.number,
+                body: "BitByBit Academy mentor note: Nice try! 😉 You cannot close this step manually. You must pass the required Pull Request checks. The autograder bot will close this issue automatically when you succeed."
+              });
+              return;
+            }
+
+            const nextStep = steps[currentStep];
+            const existingIssues = await github.paginate(github.rest.issues.listForRepo, {
+              owner,
+              repo,
+              state: 'all',
+              per_page: 100
+            });
+
+            const existingNext = existingIssues.find((issue) => issue.title === nextStep.title);
+            if (existingNext) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: context.payload.issue.number,
+                body: `BitByBit Academy mentor note: your next step already exists here: ${existingNext.html_url}`
+              });
+              return;
+            }
+
+            const body = fs
+              .readFileSync(path.join(issueDir, nextStep.file), 'utf8')
+              .replaceAll('{{repo_url}}', repoUrl);
+
+            const created = await github.rest.issues.create({
+              owner,
+              repo,
+              title: nextStep.title,
+              body,
+              labels: nextStep.labels
+            });
+
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: context.payload.issue.number,
+              body: `BitByBit Academy mentor note: nice work. Your next step is ready: ${created.data.html_url}`
+            });
